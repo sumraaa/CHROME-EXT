@@ -412,3 +412,99 @@ describe("Security hardening & Clock color validation (Stage 1 & 2)", () => {
     expect(imported.customWidgets[0].url).toBe("https://example.org/embed");
   });
 });
+
+describe("Crash-proof cold-boot persistence & Glass Color Picker math (v2.7)", () => {
+  test("never writes defaults on cold boot when stores are empty and recovers newer localStorage mirror", async () => {
+    let chromeSetCalls = 0;
+    let localSetCalls = 0;
+    const chromeMap = new Map();
+    const localMap = new Map();
+
+    const mockChromeStorage = {
+      get: (keys, cb) => {
+        const out = {};
+        keys.forEach((k) => {
+          if (chromeMap.has(k)) out[k] = chromeMap.get(k);
+        });
+        cb(out);
+      },
+      set: (obj, cb) => {
+        chromeSetCalls += 1;
+        Object.entries(obj).forEach(([k, v]) => chromeMap.set(k, v));
+        cb();
+      }
+    };
+    const mockLocalStorage = {
+      getItem: (k) => (localMap.has(k) ? localMap.get(k) : null),
+      setItem: (k, v) => {
+        localSetCalls += 1;
+        localMap.set(k, v);
+      }
+    };
+
+    const storage = core.createStorage({
+      chromeStorage: mockChromeStorage,
+      localStorage: mockLocalStorage,
+      indexedDB: null,
+      window: null
+    });
+
+    const coldDefaults = await storage.load();
+    expect(coldDefaults.updatedAt).toBe(0);
+    expect(chromeSetCalls).toBe(0);
+    expect(localSetCalls).toBe(0);
+
+    // Simulate chrome.storage having stale timestamp while localStorage mirror captured newer crash-safe save
+    chromeMap.set(core.STORAGE_KEY, { updatedAt: 1000, clock: { font: "retro", textColor: "#ffffff" } });
+    localMap.set(
+      core.STORAGE_KEY,
+      JSON.stringify({ updatedAt: 2500, clock: { font: "muge", textColor: "#00b8ff" }, cursorEffect: { opacity: 45 } })
+    );
+
+    const recovered = await storage.load();
+    expect(recovered.updatedAt).toBe(2500);
+    expect(recovered.clock.font).toBe("muge");
+    expect(recovered.clock.textColor).toBe("#00b8ff");
+    expect(recovered.cursorEffect.opacity).toBe(45);
+    expect(chromeSetCalls).toBe(0);
+    expect(localSetCalls).toBe(0);
+
+    // Explicit user save strips heavy localDataUrl from sync mirrors while preserving hasLocalWallpaper & timestamps
+    const withWallpaper = core.createDefaultSettings();
+    withWallpaper.background.mode = "upload";
+    withWallpaper.background.localDataUrl = "data:image/png;base64,iVBORw0KGgo=";
+    withWallpaper.clock.textColor = "#facc15";
+    await storage.save(withWallpaper);
+
+    expect(chromeSetCalls).toBe(1);
+    expect(localSetCalls).toBe(1);
+    const savedChrome = chromeMap.get(core.STORAGE_KEY);
+    const savedLocal = JSON.parse(localMap.get(core.STORAGE_KEY));
+    expect(savedChrome.background.localDataUrl).toBe("");
+    expect(savedChrome.background.hasLocalWallpaper).toBe(true);
+    expect(savedLocal.background.localDataUrl).toBe("");
+    expect(savedLocal.background.hasLocalWallpaper).toBe(true);
+    expect(savedLocal.clock.textColor).toBe("#facc15");
+    expect(savedLocal.updatedAt).toBeGreaterThan(2500);
+  });
+
+  test("converts between Hex and HSV cleanly and normalizes custom hex input", () => {
+    expect(core.normalizeHexInput("0bf")).toBe("#00bbff");
+    expect(core.normalizeHexInput(" #FACC15 ")).toBe("#facc15");
+    expect(core.normalizeHexInput("javascript:alert(1)")).toBe("");
+    expect(core.normalizeHexInput("#12345")).toBe("");
+
+    const cyanHsv = core.hexToHsv("#00b8ff");
+    expect(Math.round(cyanHsv.h)).toBe(197);
+    expect(cyanHsv.s).toBe(1);
+    expect(cyanHsv.v).toBe(1);
+    expect(core.hsvToHex(cyanHsv.h, cyanHsv.s, cyanHsv.v)).toBe("#00b8ff");
+
+    const roseHsv = core.hexToHsv("#ff6b9d");
+    expect(core.hsvToHex(roseHsv.h, roseHsv.s, roseHsv.v)).toBe("#ff6b9d");
+
+    expect(core.hsvToHex(0, 0, 1)).toBe("#ffffff");
+    expect(core.hsvToHex(0, 0, 0)).toBe("#000000");
+    expect(core.hsvToHex(48, 0.915, 0.98)).toBe("#facc15");
+  });
+});

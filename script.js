@@ -111,7 +111,16 @@
   const clock24hToggle = document.getElementById("clock-24h-toggle");
   const clockColonToggle = document.getElementById("clock-colon-toggle");
   const clockSecondsToggle = document.getElementById("clock-seconds-toggle");
-  const clockColorPicker = document.getElementById("clock-color-picker");
+  const clockColorCustomBtn = document.getElementById("clock-color-custom-btn");
+  const clockColorCustomDot = document.getElementById("clock-color-custom-dot");
+  const clockColorPopover = document.getElementById("clock-color-popover");
+  const colorSvField = document.getElementById("color-sv-field");
+  const colorSvThumb = document.getElementById("color-sv-thumb");
+  const colorHueTrack = document.getElementById("color-hue-track");
+  const colorHueThumb = document.getElementById("color-hue-thumb");
+  const colorPreviewDot = document.getElementById("color-preview-dot");
+  const colorHexInput = document.getElementById("color-hex-input");
+  const colorPickerDoneBtn = document.getElementById("color-picker-done-btn");
 
   const stealthModeToggle = document.getElementById("stealth-mode-toggle");
   const builtinWidgetsList = document.getElementById("builtin-widgets-list");
@@ -163,21 +172,77 @@
   let activeEmbedWidgetId = null;
   let suggestionAbortController = null;
   let notesSaveTimer = null;
+  let persistDebounceTimer = null;
+  let hasPendingSave = false;
+  let isInitialized = false;
+  let runtimeWallpaperObjectUrl = "";
+  let pickerHsv = { h: 200, s: 1, v: 1 };
   let sampledWallpaperKey = "";
   let sampledWallpaperLuminance = null;
   const osColorSchemeQuery = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
 
+  function setRuntimeWallpaperBlob(blob) {
+    if (runtimeWallpaperObjectUrl) {
+      URL.revokeObjectURL(runtimeWallpaperObjectUrl);
+      runtimeWallpaperObjectUrl = "";
+    }
+    if (blob && typeof blob === "object" && typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
+      runtimeWallpaperObjectUrl = URL.createObjectURL(blob);
+    }
+  }
+
+  async function hydrateWallpaperFromIndexedDb() {
+    if (typeof storage.loadWallpaperBlob !== "function") return;
+    try {
+      const blob = await storage.loadWallpaperBlob();
+      if (blob) {
+        setRuntimeWallpaperBlob(blob);
+        state.background.hasLocalWallpaper = true;
+      } else {
+        setRuntimeWallpaperBlob(null);
+      }
+    } catch {
+      // Keep existing state cleanly on IndexedDB errors
+    }
+  }
+
   // ---------- Persistence ----------
   async function persistState(nextState) {
+    if (!isInitialized) return false;
+    clearTimeout(persistDebounceTimer);
+    clearTimeout(notesSaveTimer);
+    persistDebounceTimer = null;
+    notesSaveTimer = null;
+    hasPendingSave = false;
     state = Core.mergeSettings(nextState);
     try {
-      await storage.save(state);
+      const savedState = await storage.save(state);
+      state = savedState;
       return true;
     } catch (err) {
       bgStatusNote.textContent = err && err.message ? err.message : "Failed to save settings locally.";
       bgStatusNote.classList.add("error");
       return false;
     }
+  }
+
+  function scheduleDebouncedPersist(delayMs = 120) {
+    if (!isInitialized) return;
+    hasPendingSave = true;
+    clearTimeout(persistDebounceTimer);
+    persistDebounceTimer = setTimeout(() => {
+      flushPendingPersist();
+    }, delayMs);
+  }
+
+  function flushPendingPersist() {
+    clearTimeout(persistDebounceTimer);
+    clearTimeout(notesSaveTimer);
+    persistDebounceTimer = null;
+    notesSaveTimer = null;
+    if (!isInitialized || !hasPendingSave) return;
+    hasPendingSave = false;
+    persistState(state);
   }
 
   // ---------- Panels & Modals (Mutually Exclusive) ----------
@@ -194,7 +259,16 @@
     document.body.classList.toggle("panel-open", anyOpen);
   }
 
+  function closeGlassColorPicker() {
+    if (!clockColorPopover) return;
+    clockColorPopover.hidden = true;
+    if (clockColorCustomBtn) {
+      clockColorCustomBtn.setAttribute("aria-expanded", "false");
+    }
+  }
+
   function closeAllPanels() {
+    closeGlassColorPicker();
     PANELS.forEach(({ el, btn }) => {
       el.hidden = true;
       if (btn) {
@@ -380,7 +454,7 @@
     }
 
     const img = new Image();
-    if (!src.startsWith("data:")) {
+    if (!src.startsWith("data:") && !src.startsWith("blob:")) {
       img.crossOrigin = "anonymous";
     }
     img.onload = () => {
@@ -415,8 +489,9 @@
     bgLayer.style.filter = "none";
     bgOverlay.style.backgroundColor = "rgba(0, 0, 0, 0)";
 
+    const localSrc = runtimeWallpaperObjectUrl || (Core.isSafeLocalImageDataUrl(bg.localDataUrl) ? bg.localDataUrl : "");
     const hasValidUrl = bg.mode === "url" && bg.imageUrl && Core.isSafeHttpUrl(bg.imageUrl);
-    const hasValidUpload = bg.mode === "upload" && Core.isSafeLocalImageDataUrl(bg.localDataUrl);
+    const hasValidUpload = bg.mode === "upload" && Boolean(localSrc);
     const isImageMode = hasValidUrl || hasValidUpload;
 
     if (bg.mode === "preset") {
@@ -431,8 +506,8 @@
       sampleWallpaperLuminance(bg.imageUrl, `url:${bg.imageUrl}`);
     } else if (hasValidUpload) {
       bgLayer.style.backgroundColor = "#000000";
-      bgLayer.style.backgroundImage = `url("${bg.localDataUrl}")`;
-      sampleWallpaperLuminance(bg.localDataUrl, `upload:${bg.localDataUrl.slice(0, 96)}:${bg.localDataUrl.length}`);
+      bgLayer.style.backgroundImage = `url("${localSrc}")`;
+      sampleWallpaperLuminance(localSrc, `upload:${bg.updatedAt || localSrc.slice(0, 64)}`);
     } else {
       sampledWallpaperKey = "";
       sampledWallpaperLuminance = null;
@@ -458,8 +533,8 @@
     bgImageFilters.hidden = bg.mode !== "url" && bg.mode !== "upload";
 
     bgUploadLabel.textContent =
-      bg.localDataUrl && bg.localDataUrl.startsWith("data:image/")
-        ? "Image saved on device (click or drop to replace)"
+      Boolean(localSrc) || bg.hasLocalWallpaper
+        ? "Image saved in IndexedDB (click or drop to replace)"
         : "Drop an image here or click to choose";
 
     if (document.activeElement !== bgImageUrlInput) {
@@ -496,18 +571,26 @@
           const ctx = canvas.getContext("2d");
           ctx.drawImage(img, 0, 0, width, height);
 
-          let dataUrl = canvas.toDataURL("image/webp", 0.82);
+          let dataUrl = canvas.toDataURL("image/webp", 0.85);
           if (!dataUrl.startsWith("data:image/webp")) {
-            dataUrl = canvas.toDataURL("image/jpeg", 0.82);
+            dataUrl = canvas.toDataURL("image/jpeg", 0.85);
           }
           if (dataUrl.length > Core.MAX_IMAGE_DATA_URL_LENGTH) {
-            dataUrl = canvas.toDataURL("image/jpeg", 0.65);
+            dataUrl = canvas.toDataURL("image/jpeg", 0.72);
           }
-          if (dataUrl.length > Core.MAX_IMAGE_DATA_URL_LENGTH * 1.4) {
+          if (!Core.isSafeLocalImageDataUrl(dataUrl)) {
             reject(new Error("Image is still too large after compression. Try a smaller file."));
             return;
           }
-          resolve(dataUrl);
+          const mimeMatch = dataUrl.match(/^data:(image\/(?:png|jpeg|webp|gif));base64,/i);
+          const mimeType = mimeMatch ? mimeMatch[1].toLowerCase() : "image/jpeg";
+          canvas.toBlob(
+            (blob) => {
+              resolve({ dataUrl, blob: blob || null, mimeType });
+            },
+            mimeType,
+            0.85
+          );
         } catch (err) {
           reject(err);
         } finally {
@@ -527,15 +610,31 @@
   async function processUploadedImageFile(file) {
     if (!file) return;
     try {
-      bgStatusNote.textContent = "Compressing image locally...";
+      bgStatusNote.textContent = "Saving wallpaper locally...";
       bgStatusNote.classList.remove("error");
-      const dataUrl = await compressImageLocally(file);
+      const result = await compressImageLocally(file);
+      const storedInIdb =
+        typeof storage.saveWallpaper === "function"
+          ? await storage.saveWallpaper(result.blob || result.dataUrl)
+          : false;
+
+      if (storedInIdb && result.blob) {
+        setRuntimeWallpaperBlob(result.blob);
+        state.background.localDataUrl = "";
+        state.background.hasLocalWallpaper = true;
+      } else {
+        setRuntimeWallpaperBlob(null);
+        state.background.localDataUrl = result.dataUrl;
+        state.background.hasLocalWallpaper = true;
+      }
+
       state.background.mode = "upload";
-      state.background.localDataUrl = dataUrl;
       renderBackground();
       const saved = await persistState(state);
       if (saved) {
-        bgStatusNote.textContent = "Saved locally on this device.";
+        bgStatusNote.textContent = storedInIdb
+          ? "Saved in IndexedDB (crash-safe)."
+          : "Saved locally on this device.";
       }
     } catch (err) {
       bgStatusNote.textContent = err && err.message ? err.message : "Image upload failed.";
@@ -1641,12 +1740,37 @@
       btn.classList.toggle("active", isMatch);
       if (isMatch) matchedSwatch = true;
     });
-    const customChip = clockColorPicker ? clockColorPicker.closest(".color-input-chip") : null;
-    if (clockColorPicker) {
-      if (activeColor) clockColorPicker.value = activeColor;
-      if (customChip) {
-        customChip.classList.toggle("active", Boolean(activeColor) && !matchedSwatch);
+
+    if (activeColor) {
+      pickerHsv = Core.hexToHsv(activeColor);
+    }
+    if (clockColorCustomBtn && clockColorCustomDot) {
+      const showCustomDot = Boolean(activeColor) && !matchedSwatch;
+      clockColorCustomDot.hidden = !showCustomDot;
+      if (showCustomDot) {
+        clockColorCustomDot.style.backgroundColor = activeColor;
       }
+      const isPopoverOpen = Boolean(clockColorPopover && !clockColorPopover.hidden);
+      clockColorCustomBtn.classList.toggle("active", showCustomDot || isPopoverOpen);
+    }
+    renderGlassColorPickerUI();
+  }
+
+  function renderGlassColorPickerUI() {
+    if (!clockColorPopover || !colorSvField || !colorSvThumb || !colorHueTrack || !colorHueThumb) return;
+    const pureHueHex = Core.hsvToHex(pickerHsv.h, 1, 1);
+    const computedHex = Core.hsvToHex(pickerHsv.h, pickerHsv.s, pickerHsv.v);
+    const activeHex = Core.sanitizeHexColor(state.clock.textColor) || computedHex;
+    colorSvField.style.backgroundColor = pureHueHex;
+    colorSvThumb.style.left = `${Math.min(100, Math.max(0, pickerHsv.s * 100))}%`;
+    colorSvThumb.style.top = `${Math.min(100, Math.max(0, (1 - pickerHsv.v) * 100))}%`;
+    colorHueThumb.style.left = `${Math.min(100, Math.max(0, (pickerHsv.h / 360) * 100))}%`;
+    colorHueTrack.setAttribute("aria-valuenow", String(Math.round(pickerHsv.h)));
+    if (colorPreviewDot) {
+      colorPreviewDot.style.backgroundColor = activeHex;
+    }
+    if (colorHexInput && document.activeElement !== colorHexInput) {
+      colorHexInput.value = activeHex;
     }
   }
 
@@ -1892,6 +2016,7 @@
     soundscapeVolumeVal.textContent = String(soundscapeVolumeSlider.value);
     syncRangeSliderFill(soundscapeVolumeSlider);
     audioEngine.sync(state.focus.soundscape, vol);
+    scheduleDebouncedPersist(120);
   });
   soundscapeVolumeSlider.addEventListener("change", () => persistState(state));
 
@@ -1926,10 +2051,11 @@
 
   scratchpadNotes.addEventListener("input", () => {
     state.scratchpad.notes = scratchpadNotes.value;
+    hasPendingSave = true;
     clearTimeout(notesSaveTimer);
     notesSaveTimer = setTimeout(() => {
-      persistState(state);
-    }, 250);
+      flushPendingPersist();
+    }, 150);
   });
 
   // ---------- Customize & Upload Dropzone Events ----------
@@ -1989,12 +2115,14 @@
   bgDimSlider.addEventListener("input", () => {
     state.background.dim = Number(bgDimSlider.value);
     renderBackground();
+    scheduleDebouncedPersist(120);
   });
   bgDimSlider.addEventListener("change", () => persistState(state));
 
   bgBlurSlider.addEventListener("input", () => {
     state.background.blur = Number(bgBlurSlider.value);
     renderBackground();
+    scheduleDebouncedPersist(120);
   });
   bgBlurSlider.addEventListener("change", () => persistState(state));
 
@@ -2035,6 +2163,7 @@
     cursorOpacityValue.textContent = String(state.cursorEffect.opacity);
     syncRangeSliderFill(cursorOpacitySlider);
     particleEngine.sync();
+    scheduleDebouncedPersist(120);
   });
   cursorOpacitySlider.addEventListener("change", () => persistState(state));
 
@@ -2096,22 +2225,138 @@
     });
   });
 
+  function applyPickerHsvLive() {
+    const hex = Core.sanitizeHexColor(Core.hsvToHex(pickerHsv.h, pickerHsv.s, pickerHsv.v));
+    state.clock.textColor = hex;
+    renderClockAndGreeting();
+    syncCustomizeInputs();
+    scheduleDebouncedPersist(120);
+  }
+
   document.querySelectorAll("[data-clock-color]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       state.clock.textColor = Core.sanitizeHexColor(btn.dataset.clockColor || "");
+      if (state.clock.textColor) {
+        pickerHsv = Core.hexToHsv(state.clock.textColor);
+      }
       renderClockAndGreeting();
       syncCustomizeInputs();
       await persistState(state);
     });
   });
 
-  if (clockColorPicker) {
-    clockColorPicker.addEventListener("input", () => {
-      state.clock.textColor = Core.sanitizeHexColor(clockColorPicker.value);
-      renderClockAndGreeting();
+  if (clockColorCustomBtn && clockColorPopover) {
+    clockColorCustomBtn.addEventListener("click", () => {
+      const nextOpen = clockColorPopover.hidden;
+      clockColorPopover.hidden = !nextOpen;
+      clockColorCustomBtn.setAttribute("aria-expanded", String(nextOpen));
+      if (nextOpen) {
+        pickerHsv = Core.hexToHsv(Core.sanitizeHexColor(state.clock.textColor) || "#00b8ff");
+      }
       syncCustomizeInputs();
     });
-    clockColorPicker.addEventListener("change", () => persistState(state));
+  }
+
+  if (colorSvField) {
+    let draggingSv = false;
+    const updateSvFromPointer = (clientX, clientY) => {
+      const rect = colorSvField.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const sat = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+      const val = Math.min(1, Math.max(0, 1 - (clientY - rect.top) / rect.height));
+      pickerHsv.s = Math.round(sat * 1000) / 1000;
+      pickerHsv.v = Math.round(val * 1000) / 1000;
+      applyPickerHsvLive();
+    };
+    colorSvField.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      draggingSv = true;
+      colorSvField.setPointerCapture(e.pointerId);
+      updateSvFromPointer(e.clientX, e.clientY);
+    });
+    colorSvField.addEventListener("pointermove", (e) => {
+      if (!draggingSv) return;
+      updateSvFromPointer(e.clientX, e.clientY);
+    });
+    const endSvDrag = (e) => {
+      if (!draggingSv) return;
+      draggingSv = false;
+      if (colorSvField.hasPointerCapture(e.pointerId)) {
+        colorSvField.releasePointerCapture(e.pointerId);
+      }
+      persistState(state);
+    };
+    colorSvField.addEventListener("pointerup", endSvDrag);
+    colorSvField.addEventListener("pointercancel", endSvDrag);
+  }
+
+  if (colorHueTrack) {
+    let draggingHue = false;
+    const updateHueFromPointer = (clientX) => {
+      const rect = colorHueTrack.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+      pickerHsv.h = Math.round(ratio * 360);
+      applyPickerHsvLive();
+    };
+    colorHueTrack.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      draggingHue = true;
+      colorHueTrack.setPointerCapture(e.pointerId);
+      updateHueFromPointer(e.clientX);
+    });
+    colorHueTrack.addEventListener("pointermove", (e) => {
+      if (!draggingHue) return;
+      updateHueFromPointer(e.clientX);
+    });
+    const endHueDrag = (e) => {
+      if (!draggingHue) return;
+      draggingHue = false;
+      if (colorHueTrack.hasPointerCapture(e.pointerId)) {
+        colorHueTrack.releasePointerCapture(e.pointerId);
+      }
+      persistState(state);
+    };
+    colorHueTrack.addEventListener("pointerup", endHueDrag);
+    colorHueTrack.addEventListener("pointercancel", endHueDrag);
+  }
+
+  if (colorHexInput) {
+    colorHexInput.addEventListener("input", () => {
+      const normalized = Core.normalizeHexInput(colorHexInput.value);
+      if (!normalized) return;
+      pickerHsv = Core.hexToHsv(normalized);
+      state.clock.textColor = normalized;
+      renderClockAndGreeting();
+      syncCustomizeInputs();
+      scheduleDebouncedPersist(120);
+    });
+    colorHexInput.addEventListener("blur", () => {
+      colorHexInput.value = Core.sanitizeHexColor(state.clock.textColor) || Core.hsvToHex(pickerHsv.h, pickerHsv.s, pickerHsv.v);
+      flushPendingPersist();
+    });
+    colorHexInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        const normalized = Core.normalizeHexInput(colorHexInput.value);
+        if (normalized) {
+          pickerHsv = Core.hexToHsv(normalized);
+          state.clock.textColor = normalized;
+          renderClockAndGreeting();
+          syncCustomizeInputs();
+          persistState(state);
+        }
+        colorHexInput.blur();
+      }
+    });
+  }
+
+  if (colorPickerDoneBtn) {
+    colorPickerDoneBtn.addEventListener("click", async () => {
+      closeGlassColorPicker();
+      syncCustomizeInputs();
+      await persistState(state);
+    });
   }
 
   stealthModeToggle.addEventListener("change", async () => {
@@ -2187,8 +2432,28 @@
   });
 
   // JSON Export / Import & Shortcut Reset
-  exportBackupBtn.addEventListener("click", () => {
-    const json = Core.exportSettingsJson(state);
+  exportBackupBtn.addEventListener("click", async () => {
+    let exportState = Core.mergeSettings(state);
+    if (
+      exportState.background.hasLocalWallpaper &&
+      !exportState.background.localDataUrl &&
+      typeof storage.loadWallpaperBlob === "function" &&
+      typeof storage.blobToDataUrl === "function"
+    ) {
+      try {
+        const blob = await storage.loadWallpaperBlob();
+        const dataUrl = blob ? await storage.blobToDataUrl(blob) : "";
+        if (dataUrl) {
+          exportState = {
+            ...exportState,
+            background: { ...exportState.background, localDataUrl: dataUrl }
+          };
+        }
+      } catch {
+        // Export lightweight config cleanly if IndexedDB wallpaper read fails
+      }
+    }
+    const json = Core.exportSettingsJson(exportState);
     const blob = new Blob([json], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -2208,6 +2473,14 @@
     try {
       const text = await file.text();
       const imported = Core.importSettingsJson(text);
+      if (imported.background.localDataUrl && typeof storage.saveWallpaper === "function") {
+        await storage.saveWallpaper(imported.background.localDataUrl);
+        await hydrateWallpaperFromIndexedDb();
+        imported.background.hasLocalWallpaper = true;
+      } else if (!imported.background.hasLocalWallpaper && typeof storage.clearWallpaper === "function") {
+        await storage.clearWallpaper();
+        setRuntimeWallpaperBlob(null);
+      }
       await persistState(imported);
       renderAll();
       backupStatusNote.textContent = "Backup imported and applied.";
@@ -2309,6 +2582,11 @@
         engineBtn.setAttribute("aria-expanded", "false");
         return;
       }
+      if (clockColorPopover && !clockColorPopover.hidden) {
+        closeGlassColorPicker();
+        syncCustomizeInputs();
+        return;
+      }
       if (!focusPanel.hidden || !scratchpadPanel.hidden || !customizePanel.hidden || !weatherPanel.hidden || !embedPanel.hidden) {
         closeAllPanels();
         return;
@@ -2336,15 +2614,29 @@
     }
   });
 
+  // ---------- Flush on Close / Background ----------
+  window.addEventListener("beforeunload", flushPendingPersist);
+  window.addEventListener("pagehide", flushPendingPersist);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") {
+      flushPendingPersist();
+    }
+  });
+
   // ---------- Cross-Tab Sync ----------
-  storage.subscribe((nextState) => {
+  storage.subscribe(async (nextState) => {
     state = nextState;
+    if (state.background.hasLocalWallpaper) {
+      await hydrateWallpaperFromIndexedDb();
+    }
     renderAll();
   });
 
   // ---------- Initialization & Tickers ----------
   async function init() {
     state = await storage.load();
+    await hydrateWallpaperFromIndexedDb();
+    isInitialized = true;
     particleEngine.init();
     renderAll();
     initWeather(false);

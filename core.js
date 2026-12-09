@@ -10,8 +10,11 @@
   "use strict";
 
   const STORAGE_KEY = "blackClockNewTabState";
+  const WALLPAPER_DB_NAME = "black-clock-wallpapers";
+  const WALLPAPER_STORE_NAME = "wallpapers";
+  const WALLPAPER_ACTIVE_KEY = "active";
   const WEATHER_CACHE_TTL_MS = 30 * 60 * 1000;
-  const MAX_IMAGE_DATA_URL_LENGTH = 600 * 1024;
+  const MAX_IMAGE_DATA_URL_LENGTH = 2 * 1024 * 1024;
   const COORD_SHIFT_THRESHOLD = 0.05;
   const LIGHT_THEME_LUMINANCE_THRESHOLD = 0.46;
 
@@ -106,6 +109,7 @@
 
   function createDefaultSettings() {
     return {
+      updatedAt: 0,
       themeMode: "dark",
       greeting: {
         enabled: true,
@@ -129,6 +133,7 @@
         preset: "obsidian",
         imageUrl: "",
         localDataUrl: "",
+        hasLocalWallpaper: false,
         dim: 45,
         blur: 4
       },
@@ -212,6 +217,83 @@
     if (typeof val !== "string") return "";
     const trimmed = val.trim();
     return /^#[0-9a-fA-F]{6}$/.test(trimmed) ? trimmed.toLowerCase() : "";
+  }
+
+  function normalizeHexInput(raw) {
+    if (typeof raw !== "string") return "";
+    let cleaned = raw.trim().replace(/^#/, "");
+    if (/^[0-9a-fA-F]{3}$/.test(cleaned)) {
+      cleaned = cleaned
+        .split("")
+        .map((ch) => ch + ch)
+        .join("");
+    }
+    if (!/^[0-9a-fA-F]{6}$/.test(cleaned)) return "";
+    return `#${cleaned.toLowerCase()}`;
+  }
+
+  function hexToHsv(hex) {
+    const clean = sanitizeHexColor(hex) || "#ffffff";
+    const r = parseInt(clean.slice(1, 3), 16) / 255;
+    const g = parseInt(clean.slice(3, 5), 16) / 255;
+    const b = parseInt(clean.slice(5, 7), 16) / 255;
+
+    const max = Math.max(r, g, b);
+    const min = Math.min(r, g, b);
+    const delta = max - min;
+
+    let h = 0;
+    if (delta > 0) {
+      if (max === r) {
+        h = 60 * (((g - b) / delta) % 6);
+      } else if (max === g) {
+        h = 60 * ((b - r) / delta + 2);
+      } else {
+        h = 60 * ((r - g) / delta + 4);
+      }
+      if (h < 0) h += 360;
+    }
+
+    const s = max === 0 ? 0 : delta / max;
+    const v = max;
+    return { h, s, v };
+  }
+
+  function hsvToHex(h, s, v) {
+    const hue = ((Number(h) || 0) % 360 + 360) % 360;
+    const sat = clampNumber(s, 0, 1, 1);
+    const val = clampNumber(v, 0, 1, 1);
+
+    const c = val * sat;
+    const x = c * (1 - Math.abs(((hue / 60) % 2) - 1));
+    const m = val - c;
+
+    let rPrime = 0;
+    let gPrime = 0;
+    let bPrime = 0;
+
+    if (hue < 60) {
+      rPrime = c;
+      gPrime = x;
+    } else if (hue < 120) {
+      rPrime = x;
+      gPrime = c;
+    } else if (hue < 180) {
+      gPrime = c;
+      bPrime = x;
+    } else if (hue < 240) {
+      gPrime = x;
+      bPrime = c;
+    } else if (hue < 300) {
+      rPrime = x;
+      bPrime = c;
+    } else {
+      rPrime = c;
+      bPrime = x;
+    }
+
+    const toHex = (n) => Math.round((n + m) * 255).toString(16).padStart(2, "0");
+    return `#${toHex(rPrime)}${toHex(gPrime)}${toHex(bPrime)}`;
   }
 
   function isSafeHttpUrl(urlStr) {
@@ -340,8 +422,11 @@
     const rawCursor = isPlainObject(raw.cursorEffect) ? raw.cursorEffect : {};
     const safeImageUrl = typeof rawBg.imageUrl === "string" ? normalizeUrl(rawBg.imageUrl) || "" : "";
     const safeLocalDataUrl = isSafeLocalImageDataUrl(rawBg.localDataUrl) ? rawBg.localDataUrl : "";
+    const rawUpdatedAt = Number(raw.updatedAt);
+    const safeUpdatedAt = Number.isFinite(rawUpdatedAt) && rawUpdatedAt > 0 ? Math.floor(rawUpdatedAt) : 0;
 
     const merged = {
+      updatedAt: safeUpdatedAt,
       themeMode: THEME_MODES.includes(raw.themeMode) ? raw.themeMode : defaults.themeMode,
       greeting: { ...defaults.greeting, ...(isPlainObject(raw.greeting) ? raw.greeting : {}) },
       intention: {
@@ -363,7 +448,8 @@
         ...defaults.background,
         ...rawBg,
         imageUrl: safeImageUrl,
-        localDataUrl: safeLocalDataUrl
+        localDataUrl: safeLocalDataUrl,
+        hasLocalWallpaper: Boolean(rawBg.hasLocalWallpaper) || Boolean(safeLocalDataUrl)
       },
       weather: { ...defaults.weather, ...(isPlainObject(raw.weather) ? raw.weather : {}) },
       shortcuts: Array.isArray(raw.shortcuts)
@@ -730,6 +816,184 @@
     return mergeSettings(payload);
   }
 
+  function stripHeavyWallpaperForSync(settings) {
+    const normalized = mergeSettings(settings);
+    return {
+      ...normalized,
+      background: {
+        ...normalized.background,
+        localDataUrl: "",
+        hasLocalWallpaper: Boolean(normalized.background.hasLocalWallpaper || normalized.background.localDataUrl)
+      }
+    };
+  }
+
+  function reconcileStoredStates(chromePayload, localPayload) {
+    const hasChrome = isPlainObject(chromePayload);
+    const hasLocal = isPlainObject(localPayload);
+    if (!hasChrome && !hasLocal) {
+      return { payload: null, source: "default" };
+    }
+    if (hasChrome && !hasLocal) {
+      return { payload: chromePayload, source: "chrome" };
+    }
+    if (!hasChrome && hasLocal) {
+      return { payload: localPayload, source: "local" };
+    }
+    const chromeTs = Number(chromePayload.updatedAt) || 0;
+    const localTs = Number(localPayload.updatedAt) || 0;
+    if (localTs > chromeTs) {
+      return { payload: localPayload, source: "local" };
+    }
+    return { payload: chromePayload, source: "chrome" };
+  }
+
+  function dataUrlToImageBlob(dataUrl) {
+    if (!isSafeLocalImageDataUrl(dataUrl) || typeof Blob === "undefined") {
+      return null;
+    }
+    const commaIdx = dataUrl.indexOf(",");
+    if (commaIdx === -1) return null;
+    const header = dataUrl.slice(0, commaIdx);
+    const base64 = dataUrl.slice(commaIdx + 1);
+    const mimeMatch = header.match(/^data:(image\/(?:png|jpeg|webp|gif));base64$/i);
+    if (!mimeMatch) return null;
+    const mimeType = mimeMatch[1].toLowerCase();
+    try {
+      const binStr = atob(base64);
+      const bytes = new Uint8Array(binStr.length);
+      for (let i = 0; i < binStr.length; i += 1) {
+        bytes[i] = binStr.charCodeAt(i);
+      }
+      return new Blob([bytes], { type: mimeType });
+    } catch {
+      return null;
+    }
+  }
+
+  function blobToDataUrl(blob) {
+    if (!blob || typeof FileReader === "undefined") {
+      return Promise.resolve("");
+    }
+    return new Promise((resolve) => {
+      try {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const res = typeof reader.result === "string" ? reader.result : "";
+          resolve(isSafeLocalImageDataUrl(res) ? res : "");
+        };
+        reader.onerror = () => resolve("");
+        reader.readAsDataURL(blob);
+      } catch {
+        resolve("");
+      }
+    });
+  }
+
+  function createWallpaperStore(idbFactory) {
+    const idb = idbFactory !== undefined ? idbFactory : typeof indexedDB !== "undefined" ? indexedDB : null;
+    let dbPromise = null;
+
+    function openDb() {
+      if (!idb) return Promise.resolve(null);
+      if (dbPromise) return dbPromise;
+      dbPromise = new Promise((resolve) => {
+        try {
+          const req = idb.open(WALLPAPER_DB_NAME, 1);
+          req.onupgradeneeded = () => {
+            const db = req.result;
+            if (!db.objectStoreNames.contains(WALLPAPER_STORE_NAME)) {
+              db.createObjectStore(WALLPAPER_STORE_NAME);
+            }
+          };
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => {
+            dbPromise = null;
+            resolve(null);
+          };
+          req.onblocked = () => resolve(null);
+        } catch {
+          dbPromise = null;
+          resolve(null);
+        }
+      });
+      return dbPromise;
+    }
+
+    async function saveWallpaper(blobOrDataUrl) {
+      let blob = blobOrDataUrl;
+      if (typeof blobOrDataUrl === "string") {
+        blob = dataUrlToImageBlob(blobOrDataUrl);
+      }
+      if (!blob || typeof blob !== "object") {
+        return false;
+      }
+      const allowedTypes = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+      const mimeType = typeof blob.type === "string" ? blob.type.toLowerCase() : "";
+      if (!allowedTypes.has(mimeType)) {
+        return false;
+      }
+      const db = await openDb();
+      if (!db) return false;
+      return new Promise((resolve) => {
+        try {
+          const tx = db.transaction(WALLPAPER_STORE_NAME, "readwrite");
+          const store = tx.objectStore(WALLPAPER_STORE_NAME);
+          store.put({ blob, mimeType, updatedAt: Date.now() }, WALLPAPER_ACTIVE_KEY);
+          tx.oncomplete = () => resolve(true);
+          tx.onerror = () => resolve(false);
+          tx.onabort = () => resolve(false);
+        } catch {
+          resolve(false);
+        }
+      });
+    }
+
+    async function loadWallpaperBlob() {
+      const db = await openDb();
+      if (!db) return null;
+      return new Promise((resolve) => {
+        try {
+          const tx = db.transaction(WALLPAPER_STORE_NAME, "readonly");
+          const store = tx.objectStore(WALLPAPER_STORE_NAME);
+          const req = store.get(WALLPAPER_ACTIVE_KEY);
+          req.onsuccess = () => {
+            const record = req.result;
+            if (record && record.blob) {
+              resolve(record.blob);
+              return;
+            }
+            resolve(null);
+          };
+          req.onerror = () => resolve(null);
+        } catch {
+          resolve(null);
+        }
+      });
+    }
+
+    async function clearWallpaper() {
+      const db = await openDb();
+      if (!db) return false;
+      return new Promise((resolve) => {
+        try {
+          const tx = db.transaction(WALLPAPER_STORE_NAME, "readwrite");
+          tx.objectStore(WALLPAPER_STORE_NAME).delete(WALLPAPER_ACTIVE_KEY);
+          tx.oncomplete = () => resolve(true);
+          tx.onerror = () => resolve(false);
+        } catch {
+          resolve(false);
+        }
+      });
+    }
+
+    return {
+      saveWallpaper,
+      loadWallpaperBlob,
+      clearWallpaper
+    };
+  }
+
   function createStorage(options = {}) {
     const chromeStorage =
       options.chromeStorage !== undefined
@@ -752,49 +1016,96 @@
           ? window
           : null;
 
+    const wallpaperStore = createWallpaperStore(options.indexedDB);
     const listeners = new Set();
+    let lastUpdatedAt = 0;
 
-    async function load() {
-      if (chromeStorage) {
-        const result = await new Promise((resolve) => {
+    function readWebStoragePayload() {
+      if (!webStorage) return null;
+      try {
+        const raw = webStorage.getItem(STORAGE_KEY);
+        return raw ? JSON.parse(raw) : null;
+      } catch {
+        return null;
+      }
+    }
+
+    async function readChromeStoragePayload() {
+      if (!chromeStorage) return null;
+      return new Promise((resolve) => {
+        try {
           chromeStorage.get([STORAGE_KEY], (items) => {
+            const err = typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.lastError;
+            if (err) {
+              resolve(null);
+              return;
+            }
             resolve(items ? items[STORAGE_KEY] : null);
           });
-        });
-        return mergeSettings(result);
-      }
-
-      if (webStorage) {
-        try {
-          const raw = webStorage.getItem(STORAGE_KEY);
-          return mergeSettings(raw ? JSON.parse(raw) : null);
         } catch {
-          return createDefaultSettings();
+          resolve(null);
         }
+      });
+    }
+
+    async function load() {
+      const [chromePayload, localPayload] = await Promise.all([
+        readChromeStoragePayload(),
+        Promise.resolve(readWebStoragePayload())
+      ]);
+
+      const reconciled = reconcileStoredStates(chromePayload, localPayload);
+      if (!reconciled.payload) {
+        // Cold boot with empty storage: return defaults WITHOUT writing defaults back to disk
+        return createDefaultSettings();
       }
 
-      return createDefaultSettings();
+      const loaded = mergeSettings(reconciled.payload);
+      lastUpdatedAt = Math.max(lastUpdatedAt, loaded.updatedAt || 0);
+
+      // Migrate any legacy inline localDataUrl into IndexedDB silently without clobbering user settings
+      if (loaded.background.localDataUrl) {
+        loaded.background.hasLocalWallpaper = true;
+        await wallpaperStore.saveWallpaper(loaded.background.localDataUrl);
+      }
+
+      return loaded;
     }
 
     async function save(state) {
       const normalized = mergeSettings(state);
-      if (chromeStorage) {
-        await new Promise((resolve, reject) => {
-          chromeStorage.set({ [STORAGE_KEY]: normalized }, () => {
-            const err = typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.lastError;
-            if (err) {
-              reject(new Error(err.message || "Failed to write chrome.storage.local"));
-            } else {
-              resolve();
-            }
-          });
-        });
-        return normalized;
+      const nextUpdatedAt = Math.max(Date.now(), lastUpdatedAt + 1);
+      lastUpdatedAt = nextUpdatedAt;
+      normalized.updatedAt = nextUpdatedAt;
+
+      const lightweight = stripHeavyWallpaperForSync(normalized);
+
+      // Always write lightweight mirror synchronously first so abrupt force-close never loses config
+      if (webStorage) {
+        try {
+          webStorage.setItem(STORAGE_KEY, JSON.stringify(lightweight));
+        } catch {
+          // Ignore localStorage quota/private-mode errors; chrome.storage/IndexedDB handles persistence
+        }
       }
 
-      if (webStorage) {
-        webStorage.setItem(STORAGE_KEY, JSON.stringify(normalized));
+      if (chromeStorage) {
+        await new Promise((resolve, reject) => {
+          try {
+            chromeStorage.set({ [STORAGE_KEY]: lightweight }, () => {
+              const err = typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.lastError;
+              if (err) {
+                reject(new Error(err.message || "Failed to write chrome.storage.local"));
+              } else {
+                resolve();
+              }
+            });
+          } catch (err) {
+            reject(err);
+          }
+        });
       }
+
       return normalized;
     }
 
@@ -807,7 +1118,10 @@
       chrome.storage.onChanged.addListener((changes, areaName) => {
         if (areaName === "local" && changes[STORAGE_KEY]) {
           const next = mergeSettings(changes[STORAGE_KEY].newValue);
-          listeners.forEach((cb) => cb(next));
+          if ((next.updatedAt || 0) >= lastUpdatedAt) {
+            lastUpdatedAt = next.updatedAt || lastUpdatedAt;
+            listeners.forEach((cb) => cb(next));
+          }
         }
       });
     } else if (eventTarget && typeof eventTarget.addEventListener === "function") {
@@ -816,7 +1130,10 @@
           try {
             const parsed = e.newValue ? JSON.parse(e.newValue) : null;
             const next = mergeSettings(parsed);
-            listeners.forEach((cb) => cb(next));
+            if ((next.updatedAt || 0) >= lastUpdatedAt) {
+              lastUpdatedAt = next.updatedAt || lastUpdatedAt;
+              listeners.forEach((cb) => cb(next));
+            }
           } catch {
             // Ignore malformed external storage payloads
           }
@@ -824,11 +1141,21 @@
       });
     }
 
-    return { load, save, subscribe };
+    return {
+      load,
+      save,
+      subscribe,
+      saveWallpaper: wallpaperStore.saveWallpaper,
+      loadWallpaperBlob: wallpaperStore.loadWallpaperBlob,
+      clearWallpaper: wallpaperStore.clearWallpaper,
+      blobToDataUrl
+    };
   }
 
   return {
     STORAGE_KEY,
+    WALLPAPER_DB_NAME,
+    WALLPAPER_STORE_NAME,
     WEATHER_CACHE_TTL_MS,
     MAX_IMAGE_DATA_URL_LENGTH,
     COORD_SHIFT_THRESHOLD,
@@ -848,6 +1175,11 @@
     resolveThemeMode,
     isValidHexColor,
     sanitizeHexColor,
+    normalizeHexInput,
+    hexToHsv,
+    hsvToHex,
+    stripHeavyWallpaperForSync,
+    reconcileStoredStates,
     stripUnsafeObjectKeys,
     isSafeLocalImageDataUrl,
     isSafeHttpUrl,

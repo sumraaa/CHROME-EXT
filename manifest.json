@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Black Clock New Tab",
-  "version": "2.6",
+  "version": "2.7",
   "description": "Ultra-transparent iOS Liquid Glass new tab with wallpaper-aware adaptive themes, custom shortcuts, weather, Focus soundscapes, and dual-theme neon particles",
   "content_security_policy": {
     "extension_pages": "script-src 'self'; object-src 'none'; base-uri 'none';"

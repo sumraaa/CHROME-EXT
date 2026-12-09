@@ -326,9 +326,55 @@
           <button type="button" class="color-swatch" data-clock-color="#facc15" title="Soft Gold" aria-label="Soft Gold" style="--swatch-color: #facc15;"></button>
           <button type="button" class="color-swatch" data-clock-color="#fb7185" title="Neon Rose" aria-label="Neon Rose" style="--swatch-color: #fb7185;"></button>
           <button type="button" class="color-swatch" data-clock-color="#34d399" title="Mint" aria-label="Mint" style="--swatch-color: #34d399;"></button>
-          <label class="color-input-chip" title="Custom color" aria-label="Custom color">
-            <input type="color" id="clock-color-picker" value="#ffffff" />
-          </label>
+          <button
+            type="button"
+            id="clock-color-custom-btn"
+            class="color-input-chip"
+            title="Custom color"
+            aria-label="Custom color"
+            aria-expanded="false"
+            aria-controls="clock-color-popover"
+          >
+            <span id="clock-color-custom-dot" class="color-chip-inner-dot" hidden></span>
+          </button>
+        </div>
+        <div id="clock-color-popover" class="glass-color-picker" hidden>
+          <div
+            id="color-sv-field"
+            class="color-sv-field"
+            role="slider"
+            tabindex="0"
+            aria-label="Color saturation and brightness"
+          >
+            <div class="color-sv-white"></div>
+            <div class="color-sv-black"></div>
+            <div id="color-sv-thumb" class="color-sv-thumb"></div>
+          </div>
+          <div
+            id="color-hue-track"
+            class="color-hue-track"
+            role="slider"
+            tabindex="0"
+            aria-label="Color hue"
+            aria-valuemin="0"
+            aria-valuemax="360"
+            aria-valuenow="200"
+          >
+            <div id="color-hue-thumb" class="color-hue-thumb"></div>
+          </div>
+          <div class="color-picker-footer">
+            <span id="color-preview-dot" class="color-preview-dot"></span>
+            <input
+              type="text"
+              id="color-hex-input"
+              class="control-input color-hex-input"
+              value="#ffffff"
+              maxlength="7"
+              spellcheck="false"
+              aria-label="Hex color code"
+            />
+            <button type="button" id="color-picker-done-btn" class="btn primary color-done-btn">Done</button>
+          </div>
         </div>
       </div>
     </div>
