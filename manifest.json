@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "Black Clock New Tab",
+  "version": "2.6",
+  "description": "Ultra-transparent iOS Liquid Glass new tab with wallpaper-aware adaptive themes, custom shortcuts, weather, Focus soundscapes, and dual-theme neon particles",
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'none'; base-uri 'none';"
+  },
+  "permissions": [
+    "storage",
+    "geolocation"
+  ],
+  "host_permissions": [
+    "https://suggestqueries.google.com/*",
+    "https://api.open-meteo.com/*",
+    "https://geocoding-api.open-meteo.com/*",
+    "https://api.bigdatacloud.net/*"
+  ],
+  "chrome_url_overrides": {
+    "newtab": "newtab.html"
+  }
+}

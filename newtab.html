@@ -1,0 +1,470 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>New Tab</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@600;700&family=Playfair+Display:wght@600;700&family=Space+Grotesk:wght@600;700&family=Syne:wght@700;800&family=Titan+One&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body data-theme="dark">
+  <div id="bg-layer" aria-hidden="true"></div>
+  <div id="bg-overlay" aria-hidden="true"></div>
+  <canvas id="cursor-particles" aria-hidden="true"></canvas>
+
+  <!-- Top Bar -->
+  <header class="top-bar">
+    <div class="top-left">
+      <div id="dock-top-left" class="dock-slot"></div>
+    </div>
+
+    <div class="top-right">
+      <div id="dock-top-right" class="dock-slot"></div>
+      <button type="button" id="customize-toggle-btn" class="pill-btn" aria-expanded="false" aria-controls="customize-panel">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="13.5" cy="6.5" r="0.5" fill="currentColor"></circle>
+          <circle cx="17.5" cy="10.5" r="0.5" fill="currentColor"></circle>
+          <circle cx="8.5" cy="7.5" r="0.5" fill="currentColor"></circle>
+          <circle cx="6.5" cy="12.5" r="0.5" fill="currentColor"></circle>
+          <path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2Z"></path>
+        </svg>
+        <span>Customize</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Built-in Widget Pill Templates -->
+  <div id="widget-parking" hidden>
+    <button type="button" id="focus-toggle-btn" class="pill-btn" aria-expanded="false" aria-controls="focus-panel">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="9"></circle>
+        <polyline points="12 7 12 12 15 14"></polyline>
+      </svg>
+      <span id="focus-pill-label">Focus</span>
+    </button>
+
+    <button type="button" id="scratchpad-toggle-btn" class="pill-btn" title="Notes &amp; Scratchpad" aria-label="Notes and Scratchpad" aria-expanded="false" aria-controls="scratchpad-panel">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M12 20h9"></path>
+        <path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"></path>
+      </svg>
+      <span>Notes</span>
+    </button>
+
+    <button type="button" id="weather-pill" class="pill-btn weather-pill" title="Weather details" aria-expanded="false" aria-controls="weather-panel">
+      <span id="weather-icon" aria-hidden="true"></span>
+      <span id="weather-text">Weather</span>
+    </button>
+  </div>
+
+  <!-- Main Workspace -->
+  <main class="workspace">
+    <section class="clock-container" aria-label="Clock and greeting">
+      <div id="greeting"></div>
+      <div id="clock">06 37 PM</div>
+      <div id="date">Loading date...</div>
+      <div id="intention-line" hidden></div>
+    </section>
+
+    <div class="search-wrapper">
+      <form id="search-form" action="https://www.google.com/search" method="GET" autocomplete="off">
+        <div class="search-box" id="search-box">
+          <button type="button" id="engine-btn" class="engine-chip" aria-haspopup="listbox" aria-expanded="false" title="Switch search engine">
+            <span id="engine-chip-label">G</span>
+            <span>&#9662;</span>
+          </button>
+          <input type="text" id="search-input" name="q" placeholder="Search Google or type a URL" autofocus />
+          <span class="search-kbd-hint" aria-hidden="true">/</span>
+        </div>
+      </form>
+      <div id="engine-menu" class="engine-menu" role="listbox" hidden aria-label="Search engines"></div>
+      <ul id="suggestions" role="listbox" aria-label="Search suggestions"></ul>
+    </div>
+
+    <nav class="shortcuts" id="shortcuts-container" aria-label="Quick shortcuts"></nav>
+  </main>
+
+  <!-- Bottom Dock -->
+  <footer id="dock-bottom" class="bottom-dock" hidden aria-label="Bottom widget dock"></footer>
+
+  <!-- Weather Popover -->
+  <aside id="weather-panel" class="floating-panel right" hidden aria-label="Weather Details">
+    <div class="panel-header">
+      <span class="panel-title" id="weather-panel-title">Weather</span>
+      <button type="button" class="close-btn" data-close-panel="weather-panel" aria-label="Close Weather">&times;</button>
+    </div>
+    <div class="weather-hero">
+      <span class="weather-hero-temp" id="weather-hero-temp">--</span>
+      <span class="status-note" id="weather-hero-condition">No data yet</span>
+    </div>
+    <div class="weather-grid">
+      <div class="weather-stat"><span>Feels Like</span><strong id="weather-stat-feels">--</strong></div>
+      <div class="weather-stat"><span>High / Low</span><strong id="weather-stat-hilow">-- / --</strong></div>
+      <div class="weather-stat"><span>Humidity</span><strong id="weather-stat-humidity">--</strong></div>
+      <div class="weather-stat"><span>Wind</span><strong id="weather-stat-wind">--</strong></div>
+    </div>
+    <div class="btn-row">
+      <button type="button" id="weather-refresh-btn" class="btn" style="flex: 1;">Refresh</button>
+      <button type="button" id="weather-open-settings-btn" class="btn primary">Settings</button>
+    </div>
+  </aside>
+
+  <!-- Focus Timer Popover -->
+  <aside id="focus-panel" class="floating-panel left" hidden aria-label="Focus Timer">
+    <div class="panel-header">
+      <span class="panel-title">Focus &amp; Soundscapes</span>
+      <button type="button" class="close-btn" data-close-panel="focus-panel" aria-label="Close Focus Timer">&times;</button>
+    </div>
+
+    <div class="segmented" id="focus-mode-tabs">
+      <button type="button" class="seg-btn active" data-focus-mode="focus">Focus (25m)</button>
+      <button type="button" class="seg-btn" data-focus-mode="break">Break (5m)</button>
+    </div>
+
+    <div class="focus-display">
+      <div class="focus-time" id="focus-time-display">25:00</div>
+      <div class="focus-sub" id="focus-status-text">Ready</div>
+    </div>
+
+    <div class="btn-row">
+      <button type="button" id="focus-start-btn" class="btn primary" style="flex: 1;">Start</button>
+      <button type="button" id="focus-reset-btn" class="btn">Reset</button>
+    </div>
+
+    <div class="panel-section">
+      <span class="section-label">Offline Ambient Soundscape</span>
+      <div class="segmented cols-4" id="soundscape-tabs">
+        <button type="button" class="seg-btn active" data-soundscape="none">Off</button>
+        <button type="button" class="seg-btn" data-soundscape="rain">Rain</button>
+        <button type="button" class="seg-btn" data-soundscape="brown">Brown</button>
+        <button type="button" class="seg-btn" data-soundscape="drone">Drone</button>
+      </div>
+      <div class="slider-row">
+        <label for="soundscape-volume">Sound Volume (<span id="soundscape-volume-val">35</span>%)</label>
+        <div class="liquid-slider-shell">
+          <input type="range" id="soundscape-volume" min="0" max="100" value="35" />
+        </div>
+      </div>
+    </div>
+
+    <div class="panel-section">
+      <span class="section-label">Custom Duration (Minutes)</span>
+      <div class="field-row">
+        <label for="focus-custom-mins">Focus</label>
+        <input type="number" id="focus-custom-mins" class="control-input" min="1" max="180" value="25" style="width: 80px;" />
+        <label for="break-custom-mins">Break</label>
+        <input type="number" id="break-custom-mins" class="control-input" min="1" max="60" value="5" style="width: 72px;" />
+      </div>
+      <div class="status-note" id="focus-completed-note">Completed sessions: 0</div>
+    </div>
+  </aside>
+
+  <!-- Scratchpad Drawer -->
+  <aside id="scratchpad-panel" class="floating-panel left" hidden aria-label="Scratchpad and Tasks">
+    <div class="panel-header">
+      <span class="panel-title">Scratchpad &amp; Tasks</span>
+      <button type="button" class="close-btn" data-close-panel="scratchpad-panel" aria-label="Close Scratchpad">&times;</button>
+    </div>
+
+    <form id="task-form" class="btn-row" autocomplete="off">
+      <input type="text" id="task-input" class="control-input" placeholder="Add a quick task..." style="flex: 1;" />
+      <button type="submit" class="btn primary">Add</button>
+    </form>
+
+    <ul id="task-list" class="task-list"></ul>
+
+    <div class="panel-section">
+      <label class="section-label" for="scratchpad-notes">Quick Notes</label>
+      <textarea id="scratchpad-notes" class="control-textarea" placeholder="Jot down thoughts, commands, or links..."></textarea>
+    </div>
+  </aside>
+
+  <!-- Embed Popover -->
+  <aside id="embed-panel" class="floating-panel left" hidden aria-label="Embedded Widget">
+    <div class="panel-header">
+      <span class="panel-title" id="embed-panel-title">Embed</span>
+      <div class="btn-row">
+        <a id="embed-panel-open-link" class="btn" href="#" target="_blank" rel="noopener noreferrer" style="min-height: 30px; padding: 4px 10px; font-size: 0.74rem; text-decoration: none;">Open</a>
+        <button type="button" class="close-btn" data-close-panel="embed-panel" aria-label="Close Embed">&times;</button>
+      </div>
+    </div>
+    <iframe id="embed-panel-frame" class="embed-frame" sandbox="allow-scripts allow-forms allow-popups" referrerpolicy="no-referrer" title="Embedded widget"></iframe>
+    <span class="status-note">Some sites restrict iframe embedding via X-Frame-Options; use Open if blank.</span>
+  </aside>
+
+  <!-- Customize Drawer -->
+  <aside id="customize-panel" class="floating-panel right" hidden aria-label="Customize New Tab">
+    <div class="panel-header">
+      <span class="panel-title">Customize</span>
+      <button type="button" class="close-btn" data-close-panel="customize-panel" aria-label="Close Customize">&times;</button>
+    </div>
+
+    <!-- Appearance -->
+    <div class="panel-section" style="padding-top: 2px; border-top: none;">
+      <span class="section-label">Appearance</span>
+      <div class="segmented" id="theme-mode-tabs">
+        <button type="button" class="seg-btn" data-theme-mode="auto">Auto (Smart)</button>
+        <button type="button" class="seg-btn active" data-theme-mode="dark">Dark Glass</button>
+      </div>
+      <div id="theme-status-note" class="status-note">Active: Dark Glass</div>
+    </div>
+
+    <!-- Background -->
+    <div class="panel-section">
+      <span class="section-label">Background</span>
+      <div class="segmented cols-4" id="bg-mode-tabs">
+        <button type="button" class="seg-btn active" data-bg-mode="oled">Solid</button>
+        <button type="button" class="seg-btn" data-bg-mode="preset">Presets</button>
+        <button type="button" class="seg-btn" data-bg-mode="url">URL</button>
+        <button type="button" class="seg-btn" data-bg-mode="upload">Upload</button>
+      </div>
+
+      <div id="bg-preset-controls" class="preset-grid" hidden>
+        <button type="button" class="preset-chip" data-preset="obsidian" style="background: radial-gradient(circle at 50% 20%, #171a26, #000);">Midnight Obsidian</button>
+        <button type="button" class="preset-chip" data-preset="deepspace" style="background: radial-gradient(ellipse at 72% 18%, #101f33, #000);">Deep Space</button>
+        <button type="button" class="preset-chip" data-preset="charcoal" style="background: linear-gradient(145deg, #1b1b1f, #050506);">Charcoal Matte</button>
+        <button type="button" class="preset-chip" data-preset="aurora" style="background: radial-gradient(circle at 22% 20%, #0e2a24, #000);">Subtle Aurora</button>
+      </div>
+
+      <div id="bg-url-controls" class="field-group" hidden>
+        <input type="url" id="bg-image-url-input" class="control-input" placeholder="https://example.com/wallpaper.jpg" />
+        <button type="button" id="apply-bg-url-btn" class="btn primary">Apply Image URL</button>
+      </div>
+
+      <div id="bg-upload-controls" class="field-group" hidden>
+        <label id="bg-upload-dropzone" class="upload-dropzone" for="bg-upload-input">
+          <span id="bg-upload-label">Drop an image here or click to choose</span>
+          <span class="status-note">Compressed locally via Canvas; stored on your device.</span>
+        </label>
+        <input type="file" id="bg-upload-input" accept="image/*" hidden />
+      </div>
+
+      <div id="bg-image-filters" class="field-group" hidden>
+        <div class="slider-row">
+          <label for="bg-dim-slider">Background Dim (<span id="bg-dim-value">45</span>%)</label>
+          <div class="liquid-slider-shell">
+            <input type="range" id="bg-dim-slider" min="0" max="85" value="45" />
+          </div>
+        </div>
+        <div class="slider-row">
+          <label for="bg-blur-slider">Background Blur (<span id="bg-blur-value">4</span>px)</label>
+          <div class="liquid-slider-shell">
+            <input type="range" id="bg-blur-slider" min="0" max="24" value="4" />
+          </div>
+        </div>
+      </div>
+
+      <div id="bg-status-note" class="status-note"></div>
+      <button type="button" id="reset-oled-btn" class="btn">Reset to Default Background</button>
+    </div>
+
+    <!-- Single Simplified Bright Neon Cursor Effect -->
+    <div class="panel-section">
+      <span class="section-label">Neon Cursor Effect</span>
+      <div class="field-row">
+        <label for="cursor-effect-toggle">Antigravity Neon Particles</label>
+        <input type="checkbox" id="cursor-effect-toggle" class="toggle" checked />
+      </div>
+      <div class="slider-row">
+        <label for="cursor-opacity-slider">Brightness / Opacity (<span id="cursor-opacity-value">75</span>%)</label>
+        <div class="liquid-slider-shell">
+          <input type="range" id="cursor-opacity-slider" min="0" max="100" value="75" />
+        </div>
+      </div>
+    </div>
+
+    <!-- Greeting & Intention -->
+    <div class="panel-section">
+      <span class="section-label">Greeting &amp; Intention</span>
+      <div class="field-row">
+        <label for="greeting-enabled-toggle">Show greeting</label>
+        <input type="checkbox" id="greeting-enabled-toggle" class="toggle" checked />
+      </div>
+      <input type="text" id="greeting-name-input" class="control-input" placeholder="Your name (e.g., Alex)" />
+      <input type="text" id="greeting-custom-input" class="control-input" placeholder="Custom phrase (overrides time greeting)" />
+      <div class="field-row">
+        <label for="intention-enabled-toggle">Today's Main Intention</label>
+        <input type="checkbox" id="intention-enabled-toggle" class="toggle" />
+      </div>
+      <input type="text" id="intention-text-input" class="control-input" placeholder="What matters most today?" maxlength="120" />
+    </div>
+
+    <!-- Clock & Typography -->
+    <div class="panel-section">
+      <span class="section-label">Clock &amp; Typography</span>
+      <div class="field-row">
+        <label for="clock-24h-toggle">24-hour format</label>
+        <input type="checkbox" id="clock-24h-toggle" class="toggle" />
+      </div>
+      <div class="field-row">
+        <label for="clock-colon-toggle">Show colon (:)</label>
+        <input type="checkbox" id="clock-colon-toggle" class="toggle" />
+      </div>
+      <div class="field-row">
+        <label for="clock-seconds-toggle">Show seconds</label>
+        <input type="checkbox" id="clock-seconds-toggle" class="toggle" />
+      </div>
+      <div class="segmented cols-3" id="clock-font-tabs">
+        <button type="button" class="seg-btn active" data-clock-font="retro">Retro 3D</button>
+        <button type="button" class="seg-btn" data-clock-font="runiga">Runiga</button>
+        <button type="button" class="seg-btn" data-clock-font="muge">Muge</button>
+        <button type="button" class="seg-btn" data-clock-font="sans">Sans</button>
+        <button type="button" class="seg-btn" data-clock-font="mono">Mono</button>
+      </div>
+      <div class="color-control-group">
+        <span class="color-control-label">Clock &amp; Text Color</span>
+        <div class="color-picker-row" id="clock-color-controls">
+          <button type="button" id="clock-color-auto-btn" class="seg-btn active" data-clock-color="">Auto</button>
+          <button type="button" class="color-swatch" data-clock-color="#ffffff" title="Pure White" aria-label="Pure White" style="--swatch-color: #ffffff;"></button>
+          <button type="button" class="color-swatch" data-clock-color="#f5efe6" title="Warm Cream" aria-label="Warm Cream" style="--swatch-color: #f5efe6;"></button>
+          <button type="button" class="color-swatch" data-clock-color="#00b8ff" title="Electric Cyan" aria-label="Electric Cyan" style="--swatch-color: #00b8ff;"></button>
+          <button type="button" class="color-swatch" data-clock-color="#facc15" title="Soft Gold" aria-label="Soft Gold" style="--swatch-color: #facc15;"></button>
+          <button type="button" class="color-swatch" data-clock-color="#fb7185" title="Neon Rose" aria-label="Neon Rose" style="--swatch-color: #fb7185;"></button>
+          <button type="button" class="color-swatch" data-clock-color="#34d399" title="Mint" aria-label="Mint" style="--swatch-color: #34d399;"></button>
+          <label class="color-input-chip" title="Custom color" aria-label="Custom color">
+            <input type="color" id="clock-color-picker" value="#ffffff" />
+          </label>
+        </div>
+      </div>
+    </div>
+
+    <!-- Widgets & Layout -->
+    <div class="panel-section">
+      <span class="section-label">Widgets &amp; Layout</span>
+      <div class="field-row">
+        <label for="stealth-mode-toggle">Stealth auto-fade corners</label>
+        <input type="checkbox" id="stealth-mode-toggle" class="toggle" />
+      </div>
+
+      <div id="builtin-widgets-list" class="field-group"></div>
+      <div id="custom-widgets-list" class="field-group"></div>
+      <button type="button" id="open-widget-studio-btn" class="btn primary">+ Add Custom Widget</button>
+    </div>
+
+    <!-- Weather -->
+    <div class="panel-section" id="weather-settings-section">
+      <span class="section-label">Weather</span>
+      <div class="field-row">
+        <span>Temperature unit</span>
+        <div class="segmented" style="width: 110px;">
+          <button type="button" class="seg-btn active" data-weather-unit="C">&deg;C</button>
+          <button type="button" class="seg-btn" data-weather-unit="F">&deg;F</button>
+        </div>
+      </div>
+
+      <div class="btn-row">
+        <button type="button" id="weather-geo-btn" class="btn" style="flex: 1;">Use GPS Location</button>
+      </div>
+
+      <form id="city-search-form" class="btn-row" autocomplete="off">
+        <input type="text" id="city-search-input" class="control-input" placeholder="Search city (e.g., Tokyo)" style="flex: 1;" />
+        <button type="submit" class="btn">Find</button>
+      </form>
+      <ul id="city-results" class="city-results"></ul>
+      <div id="weather-status-note" class="status-note"></div>
+    </div>
+
+    <!-- Shortcuts & Backup -->
+    <div class="panel-section">
+      <span class="section-label">Shortcuts &amp; Backup</span>
+      <div class="btn-row">
+        <button type="button" id="export-backup-btn" class="btn" style="flex: 1;">Export JSON</button>
+        <label for="import-backup-input" class="btn" style="flex: 1; text-align: center;">Import JSON</label>
+        <input type="file" id="import-backup-input" accept="application/json,.json" hidden />
+      </div>
+      <div id="backup-status-note" class="status-note"></div>
+      <button type="button" id="reset-shortcuts-btn" class="btn ghost-danger">Restore Default Shortcuts</button>
+    </div>
+  </aside>
+
+  <!-- Add / Edit Shortcut Modal -->
+  <div id="shortcut-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="shortcut-modal-title">
+    <div class="modal-card">
+      <div class="panel-header">
+        <span class="panel-title" id="shortcut-modal-title">Add Shortcut</span>
+        <button type="button" class="close-btn" id="close-shortcut-modal-btn" aria-label="Close modal">&times;</button>
+      </div>
+      <form id="shortcut-form" class="modal-form" autocomplete="off">
+        <div class="field-group">
+          <label for="shortcut-name-input">Name</label>
+          <input type="text" id="shortcut-name-input" class="control-input" placeholder="e.g., Linear" maxlength="40" required />
+        </div>
+        <div class="field-group">
+          <label for="shortcut-url-input">URL</label>
+          <input type="text" id="shortcut-url-input" class="control-input" placeholder="e.g., linear.app or localhost:3000" required />
+        </div>
+        <div id="shortcut-error" class="status-note error" hidden></div>
+        <div class="btn-row" style="justify-content: flex-end;">
+          <button type="button" id="cancel-shortcut-btn" class="btn">Cancel</button>
+          <button type="submit" class="btn primary">Save</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Custom Widget Studio Modal -->
+  <div id="widget-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="widget-modal-title">
+    <div class="modal-card">
+      <div class="panel-header">
+        <span class="panel-title" id="widget-modal-title">Add Custom Widget</span>
+        <button type="button" class="close-btn" id="close-widget-modal-btn" aria-label="Close widget modal">&times;</button>
+      </div>
+      <form id="widget-form" class="modal-form" autocomplete="off">
+        <div class="field-group">
+          <label>Widget Type</label>
+          <div class="segmented cols-3" id="widget-type-tabs">
+            <button type="button" class="seg-btn active" data-widget-type="countdown">Countdown</button>
+            <button type="button" class="seg-btn" data-widget-type="counter">Counter</button>
+            <button type="button" class="seg-btn" data-widget-type="embed">Embed</button>
+          </div>
+        </div>
+
+        <div class="field-group">
+          <label for="widget-title-input">Title</label>
+          <input type="text" id="widget-title-input" class="control-input" placeholder="e.g., Launch Day, Water, or Spotify" maxlength="40" required />
+        </div>
+
+        <div class="field-group" id="widget-countdown-fields">
+          <label for="widget-date-input">Target Date</label>
+          <input type="date" id="widget-date-input" class="control-input" />
+        </div>
+
+        <div class="field-group" id="widget-counter-fields" hidden>
+          <label for="widget-step-input">Increment Step</label>
+          <input type="number" id="widget-step-input" class="control-input" min="1" max="1000" value="1" />
+        </div>
+
+        <div class="field-group" id="widget-embed-fields" hidden>
+          <label for="widget-url-input">Embed URL</label>
+          <input type="text" id="widget-url-input" class="control-input" placeholder="e.g., open.spotify.com/embed/... or localhost:3000" />
+          <label for="widget-height-input">Frame Height (px, bottom dock)</label>
+          <input type="number" id="widget-height-input" class="control-input" min="140" max="480" value="220" />
+        </div>
+
+        <div class="field-group">
+          <label for="widget-dock-select">Dock Slot</label>
+          <select id="widget-dock-select" class="control-select">
+            <option value="top-left">Top-Left</option>
+            <option value="top-right">Top-Right</option>
+            <option value="bottom" selected>Bottom Dock</option>
+          </select>
+        </div>
+
+        <div id="widget-error" class="status-note error" hidden></div>
+        <div class="btn-row" style="justify-content: flex-end;">
+          <button type="button" id="cancel-widget-btn" class="btn">Cancel</button>
+          <button type="submit" class="btn primary">Add Widget</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="core.js"></script>
+  <script src="script.js"></script>
+</body>
+</html>

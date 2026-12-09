@@ -1,0 +1,11 @@
+.agents/
+.gravitas/
+skills-lock.json
+node_modules/
+.env*
+screenshots/
+*.png
+*.jpg
+.DS_Store
+Thumbs.db
+*.log
